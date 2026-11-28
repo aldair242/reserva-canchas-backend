@@ -20,8 +20,8 @@ jwt:
 
 dev:
   data:
-    admin-sede-password: ${DEV_ADMIN_SEDE_PASSWORD:}
-    admin-general-password: ${DEV_ADMIN_GENERAL_PASSWORD:}
+    admin-sede-password: ${DEV_ADMIN_SEDE_PASSWORD:Admin123!}
+    admin-general-password: ${DEV_ADMIN_GENERAL_PASSWORD:Admin123!}
 
 clips:
   ffmpeg:
