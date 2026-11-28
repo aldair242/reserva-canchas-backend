@@ -98,58 +98,74 @@ public class DevDataInitializer implements CommandLineRunner {
     }
 
     private AdministradorSede crearAdminSedeSiNoExiste() {
-        if (!usuarioRepository.existsByCorreo(CORREO_ADMIN_SEDE)) {
-            AdministradorSede admin = new AdministradorSede();
-            admin.setNombre("Admin");
-            admin.setApellido("Sede");
-            admin.setTelefono("999999999");
-            admin.setCorreo(CORREO_ADMIN_SEDE);
-            admin.setPasswordHash(passwordEncoder.encode(passwordAdminSede));
-            admin.setFechaRegistro(LocalDateTime.now(ClockConfig.ZONA_HORARIA));
-            admin.setActivo(true);
-
-            AdministradorSede guardado = administradorSedeRepository.save(admin);
-            log.info("Usuario AdministradorSede de prueba inicializado: {}", CORREO_ADMIN_SEDE);
-            return guardado;
-        }
         return usuarioRepository.findByCorreo(CORREO_ADMIN_SEDE)
                 .filter(AdministradorSede.class::isInstance)
                 .map(AdministradorSede.class::cast)
-                .orElse(null);
+                .map(existing -> {
+                    existing.setPasswordHash(passwordEncoder.encode(passwordAdminSede));
+                    existing.setActivo(true);
+                    return administradorSedeRepository.save(existing);
+                })
+                .orElseGet(() -> {
+                    AdministradorSede admin = new AdministradorSede();
+                    admin.setNombre("Admin");
+                    admin.setApellido("Sede");
+                    admin.setTelefono("999999999");
+                    admin.setCorreo(CORREO_ADMIN_SEDE);
+                    admin.setPasswordHash(passwordEncoder.encode(passwordAdminSede));
+                    admin.setFechaRegistro(LocalDateTime.now(ClockConfig.ZONA_HORARIA));
+                    admin.setActivo(true);
+                    AdministradorSede guardado = administradorSedeRepository.save(admin);
+                    log.info("Usuario AdministradorSede de prueba inicializado: {}", CORREO_ADMIN_SEDE);
+                    return guardado;
+                });
     }
 
     private void crearAdminGeneralSiNoExiste(String correo, String password) {
-        if (!usuarioRepository.existsByCorreo(correo)) {
-            Administrador admin = new Administrador();
-            admin.setNombre("Admin");
-            admin.setApellido("General");
-            admin.setTelefono("999888777");
-            admin.setCorreo(correo);
-            admin.setPasswordHash(passwordEncoder.encode(password));
-            admin.setFechaRegistro(LocalDateTime.now(ClockConfig.ZONA_HORARIA));
-            admin.setActivo(true);
-
-            administradorRepository.save(admin);
-            log.info("Usuario Administrador (Admin General) de prueba inicializado: {}", correo);
-        }
+        usuarioRepository.findByCorreo(correo)
+                .filter(Administrador.class::isInstance)
+                .map(Administrador.class::cast)
+                .ifPresentOrElse(existing -> {
+                    existing.setPasswordHash(passwordEncoder.encode(password));
+                    existing.setActivo(true);
+                    administradorRepository.save(existing);
+                }, () -> {
+                    Administrador admin = new Administrador();
+                    admin.setNombre("Admin");
+                    admin.setApellido("General");
+                    admin.setTelefono("999888777");
+                    admin.setCorreo(correo);
+                    admin.setPasswordHash(passwordEncoder.encode(password));
+                    admin.setFechaRegistro(LocalDateTime.now(ClockConfig.ZONA_HORARIA));
+                    admin.setActivo(true);
+                    administradorRepository.save(admin);
+                    log.info("Usuario Administrador (Admin General) de prueba inicializado: {}", correo);
+                });
     }
 
     private void crearJugadorSiNoExiste() {
-        if (!usuarioRepository.existsByCorreo(CORREO_JUGADOR)) {
-            Jugador jugador = new Jugador();
-            jugador.setNombre("Diego");
-            jugador.setApellido("Salazar");
-            jugador.setTelefono("987654321");
-            jugador.setCorreo(CORREO_JUGADOR);
-            jugador.setPasswordHash(passwordEncoder.encode("Jugador123!"));
-            jugador.setFechaRegistro(LocalDateTime.now(ClockConfig.ZONA_HORARIA));
-            jugador.setActivo(true);
-            jugador.setApodo("El 10");
-            jugador.setPosicionPreferida("Delantero");
-            jugador.setEstadistica(new EstadisticaJugador());
-            jugadorRepository.save(jugador);
-            log.info("Usuario Jugador de prueba inicializado: {}", CORREO_JUGADOR);
-        }
+        usuarioRepository.findByCorreo(CORREO_JUGADOR)
+                .filter(Jugador.class::isInstance)
+                .map(Jugador.class::cast)
+                .ifPresentOrElse(existing -> {
+                    existing.setPasswordHash(passwordEncoder.encode("Jugador123!"));
+                    existing.setActivo(true);
+                    jugadorRepository.save(existing);
+                }, () -> {
+                    Jugador jugador = new Jugador();
+                    jugador.setNombre("Diego");
+                    jugador.setApellido("Salazar");
+                    jugador.setTelefono("987654321");
+                    jugador.setCorreo(CORREO_JUGADOR);
+                    jugador.setPasswordHash(passwordEncoder.encode("Jugador123!"));
+                    jugador.setFechaRegistro(LocalDateTime.now(ClockConfig.ZONA_HORARIA));
+                    jugador.setActivo(true);
+                    jugador.setApodo("El 10");
+                    jugador.setPosicionPreferida("Delantero");
+                    jugador.setEstadistica(new EstadisticaJugador());
+                    jugadorRepository.save(jugador);
+                    log.info("Usuario Jugador de prueba inicializado: {}", CORREO_JUGADOR);
+                });
     }
 
     private void inicializarSedesYCanchasDemo(AdministradorSede adminSede) {
