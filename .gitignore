@@ -17,3 +17,11 @@ Thumbs.db
 .env
 application-local.yml
 *.log
+
+# Python / Detector / Grabaciones
+__pycache__/
+*.pyc
+recordings/
+detector/recordings/
+detector/calibration.json
+*.pt

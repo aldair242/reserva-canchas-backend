@@ -61,6 +61,7 @@ public class SecurityConfig {
                                 "/api/auth/**",
                                 "/api/sensores/**",
                                 "/api/clips/archivos/**",
+                                "/api/realtime/stream",
                                 "/v3/api-docs/**",
                                 "/swagger-ui/**",
                                 "/swagger-ui.html",

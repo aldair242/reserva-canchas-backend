@@ -46,6 +46,10 @@ almacenamiento:
   s3:
     bucket: ${ALMACENAMIENTO_S3_BUCKET:reservacanchas-clips}
 
+detector:
+  url: ${DETECTOR_URL:http://127.0.0.1:8000}
+  api-key: ${DETECTOR_API_KEY:dev-detector-secret-key-32-chars-ok}
+
 springdoc:
   api-docs:
     path: /v3/api-docs

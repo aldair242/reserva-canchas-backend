@@ -5,7 +5,11 @@ import com.reservacanchas.dto.reserva.PagoRequest;
 import com.reservacanchas.dto.reserva.ReprogramarRequest;
 import com.reservacanchas.dto.reserva.ReservaRequest;
 import com.reservacanchas.dto.reserva.ReservaResponse;
+import com.reservacanchas.dto.reserva.YapeComprobacionRequest;
+import com.reservacanchas.dto.reserva.YapeComprobacionResponse;
+import com.reservacanchas.dto.reserva.YapeQrResponse;
 import com.reservacanchas.service.ReservaService;
+import com.reservacanchas.service.pago.impl.YapePagoService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
@@ -32,9 +36,17 @@ import java.util.List;
 public class ReservaController {
 
     private final ReservaService reservaService;
+    private final YapePagoService yapePagoService;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public ReservaController(ReservaService reservaService,
+                             @org.springframework.beans.factory.annotation.Autowired(required = false) YapePagoService yapePagoService) {
+        this.reservaService = reservaService;
+        this.yapePagoService = yapePagoService;
+    }
 
     public ReservaController(ReservaService reservaService) {
-        this.reservaService = reservaService;
+        this(reservaService, null);
     }
 
     @PostMapping
@@ -106,5 +118,34 @@ public class ReservaController {
                                                   @Valid @RequestBody PagoRequest request,
                                                   Authentication authentication) {
         return ResponseEntity.ok(reservaService.pagar(id, request, authentication));
+    }
+
+    @PostMapping("/{id}/yape/qr")
+    @Operation(summary = "Generar código QR Yape para pagar una reserva", description = "Genera un QR PNG real en Base64 con el monto calculado en el servidor y una referencia única.")
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "QR de Yape generado exitosamente"),
+            @ApiResponse(responseCode = "400", description = "La reserva ya está pagada o su estado no permite pago"),
+            @ApiResponse(responseCode = "401", description = "No autenticado"),
+            @ApiResponse(responseCode = "403", description = "No es el organizador de la reserva"),
+            @ApiResponse(responseCode = "404", description = "Reserva no encontrada")
+    })
+    public ResponseEntity<YapeQrResponse> generarQrYape(@PathVariable Long id,
+                                                        Authentication authentication) {
+        return ResponseEntity.ok(yapePagoService.generarQr(id, authentication));
+    }
+
+    @PostMapping("/{id}/yape/comprobar")
+    @Operation(summary = "Comprobar pago Yape realizado", description = "Valida el número de operación Yape contra la pasarela, registra el pago y confirma la reserva.")
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Pago Yape comprobado y reserva confirmada"),
+            @ApiResponse(responseCode = "400", description = "Código de operación rechazado, QR expirado o reserva ya pagada"),
+            @ApiResponse(responseCode = "401", description = "No autenticado"),
+            @ApiResponse(responseCode = "403", description = "No es el organizador de la reserva"),
+            @ApiResponse(responseCode = "404", description = "Reserva no encontrada")
+    })
+    public ResponseEntity<YapeComprobacionResponse> comprobarPagoYape(@PathVariable Long id,
+                                                                      @Valid @RequestBody YapeComprobacionRequest request,
+                                                                      Authentication authentication) {
+        return ResponseEntity.ok(yapePagoService.comprobarPago(id, request, authentication));
     }
 }

@@ -45,6 +45,18 @@ public class Grabacion {
     @Column(nullable = false, length = 20)
     private EstadoGrabacion estado;
 
+    @Column(name = "cantidad_segmentos")
+    private Integer cantidadSegmentos = 0;
+
+    @Column(name = "ruta_directorio", length = 500)
+    private String rutaDirectorio;
+
+    @Column(name = "tramos_sin_video", columnDefinition = "TEXT")
+    private String tramosSinVideo;
+
+    @Column(name = "escribiendo_video", nullable = false)
+    private boolean escribiendoVideo = false;
+
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "camara_id", nullable = false)
     private CamaraCancha camara;

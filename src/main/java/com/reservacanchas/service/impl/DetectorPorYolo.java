@@ -59,6 +59,7 @@ public class DetectorPorYolo implements IDetectorGol {
     private final SecurityService securityService;
     private final ApplicationEventPublisher eventPublisher;
     private final Clock clock;
+    private final com.reservacanchas.service.sse.SseNotificationService sseNotificationService;
 
     @org.springframework.beans.factory.annotation.Autowired
     public DetectorPorYolo(
@@ -75,7 +76,8 @@ public class DetectorPorYolo implements IDetectorGol {
             ClipService clipService,
             SecurityService securityService,
             ApplicationEventPublisher eventPublisher,
-            Clock clock) {
+            Clock clock,
+            @org.springframework.beans.factory.annotation.Autowired(required = false) com.reservacanchas.service.sse.SseNotificationService sseNotificationService) {
         this.modelo = modelo;
         this.umbralConfianza = umbralConfianza;
         this.simulado = simulado;
@@ -90,6 +92,27 @@ public class DetectorPorYolo implements IDetectorGol {
         this.securityService = securityService;
         this.eventPublisher = eventPublisher;
         this.clock = clock != null ? clock : Clock.system(ClockConfig.ZONA_HORARIA);
+        this.sseNotificationService = sseNotificationService;
+    }
+
+    public DetectorPorYolo(
+            @Value("${yolo.modelo:yolov8-sports.pt}") String modelo,
+            @Value("${yolo.umbral-confianza:0.85}") double umbralConfianza,
+            @Value("${yolo.simulado:true}") boolean simulado,
+            @Value("${clips.segundos-antes:15}") int segundosAntes,
+            @Value("${clips.segundos-despues:8}") int segundosDespues,
+            @Value("${partidos.horas-limite-atribucion:48}") int horasLimiteAtribucion,
+            PartidoRepository partidoRepository,
+            EventoPartidoRepository eventoRepository,
+            GrabacionRepository grabacionRepository,
+            CamaraCanchaRepository camaraCanchaRepository,
+            ClipService clipService,
+            SecurityService securityService,
+            ApplicationEventPublisher eventPublisher,
+            Clock clock) {
+        this(modelo, umbralConfianza, simulado, segundosAntes, segundosDespues, horasLimiteAtribucion,
+                partidoRepository, eventoRepository, grabacionRepository, camaraCanchaRepository,
+                clipService, securityService, eventPublisher, clock, null);
     }
 
     public DetectorPorYolo(
@@ -299,6 +322,11 @@ public class DetectorPorYolo implements IDetectorGol {
             }
         } else {
             log.warn("No se encontró grabación activa ni cámara disponible para generar el clip del partido {}", partido.getId());
+        }
+
+        if (sseNotificationService != null) {
+            sseNotificationService.notificarGol(partido.getId(), equipo.name(), java.util.Map.of("golId", guardado.getId(), "confianza", confianza));
+            sseNotificationService.notificarMarcador(partido.getId(), partido.getGolesEquipoA(), partido.getGolesEquipoB());
         }
 
         return guardado;

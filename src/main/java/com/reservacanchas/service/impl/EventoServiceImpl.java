@@ -43,6 +43,9 @@ public class EventoServiceImpl implements EventoService {
     private final EventoMapper eventoMapper;
     private final SecurityService securityService;
     private final Clock clock;
+    private final com.reservacanchas.repository.GrabacionRepository grabacionRepository;
+    private final org.springframework.context.ApplicationEventPublisher eventPublisher;
+    private final com.reservacanchas.service.sse.SseNotificationService sseNotificationService;
 
     @Value("${partidos.atribucion.horas-limite:48}")
     private int horasLimiteAtribucion;
@@ -52,19 +55,43 @@ public class EventoServiceImpl implements EventoService {
                              PartidoRepository partidoRepository,
                              EventoMapper eventoMapper,
                              SecurityService securityService,
-                             Clock clock) {
+                             Clock clock,
+                             @org.springframework.beans.factory.annotation.Autowired(required = false) com.reservacanchas.repository.GrabacionRepository grabacionRepository,
+                             @org.springframework.beans.factory.annotation.Autowired(required = false) org.springframework.context.ApplicationEventPublisher eventPublisher,
+                             @org.springframework.beans.factory.annotation.Autowired(required = false) com.reservacanchas.service.sse.SseNotificationService sseNotificationService) {
         this.eventoRepository = eventoRepository;
         this.partidoRepository = partidoRepository;
         this.eventoMapper = eventoMapper;
         this.securityService = securityService;
         this.clock = clock != null ? clock : Clock.system(ClockConfig.ZONA_HORARIA);
+        this.grabacionRepository = grabacionRepository;
+        this.eventPublisher = eventPublisher;
+        this.sseNotificationService = sseNotificationService;
+    }
+
+    public EventoServiceImpl(EventoPartidoRepository eventoRepository,
+                             PartidoRepository partidoRepository,
+                             EventoMapper eventoMapper,
+                             SecurityService securityService,
+                             Clock clock,
+                             com.reservacanchas.repository.GrabacionRepository grabacionRepository,
+                             org.springframework.context.ApplicationEventPublisher eventPublisher) {
+        this(eventoRepository, partidoRepository, eventoMapper, securityService, clock, grabacionRepository, eventPublisher, null);
+    }
+
+    public EventoServiceImpl(EventoPartidoRepository eventoRepository,
+                             PartidoRepository partidoRepository,
+                             EventoMapper eventoMapper,
+                             SecurityService securityService,
+                             Clock clock) {
+        this(eventoRepository, partidoRepository, eventoMapper, securityService, clock, null, null);
     }
 
     public EventoServiceImpl(EventoPartidoRepository eventoRepository,
                              PartidoRepository partidoRepository,
                              EventoMapper eventoMapper,
                              SecurityService securityService) {
-        this(eventoRepository, partidoRepository, eventoMapper, securityService, Clock.system(ClockConfig.ZONA_HORARIA));
+        this(eventoRepository, partidoRepository, eventoMapper, securityService, Clock.system(ClockConfig.ZONA_HORARIA), null, null);
     }
 
     public EventoServiceImpl(EventoPartidoRepository eventoRepository,
@@ -72,7 +99,7 @@ public class EventoServiceImpl implements EventoService {
                              ParticipantePartidoRepository participanteRepository,
                              EventoMapper eventoMapper,
                              SecurityService securityService) {
-        this(eventoRepository, partidoRepository, eventoMapper, securityService, Clock.system(ClockConfig.ZONA_HORARIA));
+        this(eventoRepository, partidoRepository, eventoMapper, securityService, Clock.system(ClockConfig.ZONA_HORARIA), null, null);
     }
 
     @Override
@@ -95,7 +122,7 @@ public class EventoServiceImpl implements EventoService {
         int minuto = request.minuto() != null ? request.minuto() : 0;
 
         EventoPartido evento = switch (request.tipo()) {
-            case GOL -> crearGol(partido, request, instante, minuto);
+            case GOL -> crearGol(partido, request, instante, minuto, authentication);
             case GOL_EN_CONTRA -> crearGolEnContra(partido, request, instante, minuto);
             case TARJETA_AMARILLA -> crearTarjetaAmarilla(partido, request, instante, minuto);
             case TARJETA_ROJA -> crearTarjetaRoja(partido, request, instante, minuto);
@@ -105,6 +132,24 @@ public class EventoServiceImpl implements EventoService {
         EventoPartido guardado = eventoRepository.save(evento);
         partido.recalcularMarcador();
         partidoRepository.save(partido);
+
+        // Corrección 5: Disparar generación de clip real para gol manual si hay grabación en curso
+        if (guardado instanceof Gol gol && grabacionRepository != null && eventPublisher != null) {
+            java.util.List<com.reservacanchas.model.Grabacion> grabaciones = grabacionRepository
+                    .findByPartidoIdAndEstado(partido.getId(), com.reservacanchas.model.enums.EstadoGrabacion.GRABANDO);
+            if (!grabaciones.isEmpty()) {
+                com.reservacanchas.model.Grabacion grabacion = grabaciones.get(0);
+                eventPublisher.publishEvent(new com.reservacanchas.event.GolDetectadoEvent(grabacion, gol, instante, 15, 8));
+            }
+        }
+
+        if (sseNotificationService != null) {
+            if (guardado instanceof Gol gol) {
+                sseNotificationService.notificarGol(partido.getId(), gol.getEquipo() != null ? gol.getEquipo().name() : "A", java.util.Map.of("golId", guardado.getId()));
+            }
+            sseNotificationService.notificarMarcador(partido.getId(), partido.getGolesEquipoA(), partido.getGolesEquipoB());
+        }
+
         return eventoMapper.toResponse(guardado);
     }
 
@@ -198,7 +243,10 @@ public class EventoServiceImpl implements EventoService {
             if (jugador == null) {
                 throw new org.springframework.security.access.AccessDeniedException("No tiene permisos para confirmar este evento");
             }
-            if (evento.getAtribuidor().getId().equals(jugador.getId())) {
+            long jugadoresRegistrados = evento.getPartido().getParticipantes().stream()
+                    .filter(p -> org.hibernate.Hibernate.unproxy(p.getPersona()) instanceof Jugador)
+                    .count();
+            if (jugadoresRegistrados > 1 && evento.getAtribuidor().getId().equals(jugador.getId())) {
                 throw new OperacionNoPermitidaException(
                         "El confirmador debe ser distinto del atribuidor");
             }
@@ -280,7 +328,7 @@ public class EventoServiceImpl implements EventoService {
     }
 
     private Gol crearGol(Partido partido, EventoRequest request,
-                         LocalDateTime instante, int minuto) {
+                         LocalDateTime instante, int minuto, Authentication authentication) {
         Gol gol = new Gol();
         gol.setPartido(partido);
         gol.setEquipo(request.equipo());
@@ -289,6 +337,15 @@ public class EventoServiceImpl implements EventoService {
         gol.setOrigen(OrigenEvento.MANUAL);
         gol.setEstado(EstadoEvento.PENDIENTE_ATRIBUCION);
         gol.setFechaLimiteAtribucion(LocalDateTime.now(clock).plusHours(horasLimiteAtribucion));
+        if (request.jugadorParticipanteId() != null) {
+            gol.setAnotador(obtenerParticipanteDelPartido(partido, request.jugadorParticipanteId()));
+            if (authentication != null) {
+                Usuario usuario = securityService.getUsuarioActual(authentication);
+                if (usuario instanceof Jugador j) {
+                    gol.setAtribuidor(j);
+                }
+            }
+        }
         return gol;
     }
 
@@ -343,7 +400,7 @@ public class EventoServiceImpl implements EventoService {
 
     private void validarParticipanteJugador(Partido partido, Jugador jugador) {
         boolean esParticipante = partido.getParticipantes().stream()
-                .anyMatch(p -> p.getPersona() instanceof Jugador j
+                .anyMatch(p -> org.hibernate.Hibernate.unproxy(p.getPersona()) instanceof Jugador j
                         && j.getId().equals(jugador.getId()));
         if (!esParticipante) {
             throw new OperacionNoPermitidaException(

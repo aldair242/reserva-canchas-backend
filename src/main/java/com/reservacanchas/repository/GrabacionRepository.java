@@ -16,5 +16,7 @@ public interface GrabacionRepository extends JpaRepository<Grabacion, Long> {
     List<Grabacion> findByPartidoId(Long partidoId);
 
     List<Grabacion> findByPartidoIdAndEstado(Long partidoId, EstadoGrabacion estado);
+
+    List<Grabacion> findByEstado(EstadoGrabacion estado);
 }
 

@@ -6,10 +6,85 @@ Sistema integral para la reserva de canchas deportivas, gestión de partidos, es
 
 ## 🛠 Requisitos Previos
 
-- **Java 21 (JDK 21)**
-- **Docker Desktop** (en ejecución, necesario para PostgreSQL y la suite de pruebas con Testcontainers)
-- **Maven** (o el wrapper `mvnw` / `mvnw.cmd` incluido)
-- *(Opcional)* **FFmpeg** instalado en el sistema (solo si se desactiva el modo simulado de generación de clips)
+- **Java 21 (JDK 21):** Configurar `JAVA_HOME` apuntando al JDK 21 (ej. `C:\Program Files\Java\jdk-21.0.12`).
+- **Python 3.12+:** Para el servicio `detector/` (con `fastapi`, `uvicorn`, `opencv-python`, `ultralytics`, `torch`).
+- **FFmpeg 9.0+:** Instalado en el sistema y disponible en el `PATH` (para grabación segmentada H.264 y extracción de clips).
+- **Docker Desktop:** Para PostgreSQL 16 local con extensiones.
+- **Cámara Física (USB / Laptop):** Webcam DirectShow (ej. `"PC Camera"`, USB VID `2b16` & PID `6689`).
+
+---
+
+## 🏗 Arquitectura del Sistema en Tiempo Real
+
+El sistema opera con dos servicios coordinados en `localhost`:
+
+```mermaid
+flowchart TD
+    Cam[Cámara Física / Webcam] -->|DirectShow 30 FPS| Hub[StreamHub - Captura Única Compartida]
+    
+    subgraph Detector_Python["Servicio Detector (Python / FastAPI :8000)"]
+        Hub --> Stream[Live Stream MJPEG :8000/stream/live]
+        Hub --> Recorder[SegmentedRecorder - MP4 H.264 continuo]
+        Hub --> Calib[ScreenCalibrator - Homografía 4 Puntos]
+        Calib --> Tracker[BallTracker - YOLOv8 Sports Ball]
+    end
+
+    subgraph Backend_SpringBoot["Backend Principal (Spring Boot :8080)"]
+        CicloVida[PartidoCicloVidaService] -->|Start/Stop| Recorder
+        CicloVida -->|Start/Stop| Tracker
+        Tracker -->|Webhook Gol| SensorCtrl[SensorController]
+        SensorCtrl --> GolEvent[GolDetectadoEvent]
+        GolEvent --> FFmpeg[GeneradorClipFFmpeg - Concatenador]
+        Recorder -.->|segmentos .mp4| FFmpeg
+        FFmpeg --> ClipRepo[(Clips & Miniaturas)]
+        
+        SensorCtrl --> SseHub[SseNotificationService]
+        PagoService[PagoServiceImpl] --> SseHub
+        SseHub -->|Server-Sent Events| Clients[Frontend Web / Clientes SSE]
+    end
+```
+
+---
+
+## 📱 Caso Demo: Webcam enfocando Celular
+
+En este escenario de demostración:
+1. Una **webcam o cámara de laptop** enfoca la pantalla de un **teléfono celular** donde se reproduce un partido de fútbol en YouTube.
+2. Desde la interfaz web se realiza la **calibración de perspectiva**: se seleccionan las 4 esquinas de la pantalla del celular y se definen los polígonos de los dos arcos (Arco A y Arco B).
+3. El servicio rectifica la imagen en tiempo real a una resolución de 960x540.
+4. **YOLOv8** detecta el balón (`sports ball`, clase COCO 32) y rastrea su trayectoria.
+5. Cuando el balón cruza la línea de gol desde el exterior del arco:
+   - Se valida la estabilidad de la escena (si la cámara o celular se mueven bruscamente, la detección se pausa).
+   - Se aplica un enfriamiento (cooldown) anti-duplicación de 10 segundos.
+   - Se notifica inmediatamente al backend Spring Boot.
+   - Se corta un **clip real MP4 reproducible** de 23 segundos (15s antes y 8s después del gol) a partir de los segmentos grabados.
+   - Se actualiza el marcador y se difunde el evento a través de **SSE** a todos los espectadores conectados.
+
+---
+
+## ⚡ Conexión en Tiempo Real (SSE) y Seguridad de Tokens
+
+Para streaming de video y eventos SSE:
+- **Cero JWT en URLs:** No se expone el token JWT en las URLs de los navegadores ni en los logs.
+- **Tickets Efímeros:** El cliente solicita un ticket temporal de un solo uso (`POST /api/realtime/ticket` o `POST /api/sensores/camaras/{id}/ticket-stream`) con TTL de 60 segundos.
+- **Canal SSE:** El cliente conecta a `GET /api/realtime/stream?ticket=<TICKET>` recibiendo eventos en vivo:
+  - `gol`: Gol detectado con equipo y confianza.
+  - `marcador`: Marcador actualizado del partido.
+  - `clip`: Notificación de clip de video generado y listo para reproducción.
+  - `reserva`: Actualizaciones de estado de reservas.
+  - `pago`: Confirmación de pagos.
+  - `camara`: Estado de conexión y FPS de la cámara.
+
+---
+
+## 💳 Pasarela de Pagos Intercambiable
+
+El sistema utiliza la interfaz `IPasarelaPago` para aislar la lógica de pagos:
+- **Cálculo en Servidor:** El monto a pagar es estrictamente calculado por el servidor (`reserva.getPrecioTotal()`), previniendo alteraciones desde el cliente.
+- **Anti-Duplicados:** Bloqueo transaccional de reservas ya pagadas.
+- **Protección de Datos:** Nunca se almacenan tarjetas completas (PAN) ni CVV; únicamente los últimos 4 dígitos y la marca.
+- **Pasarela Simulada:** En desarrollo admite tarjetas de prueba (`4242` = Aprobado, `0002` = Fondos insuficientes, `0001` = Expirada, `9999` = Procesando).
+- **Producción:** En el perfil `prod` la pasarela simulada queda desactivada (`pagos.pasarela.simulada.habilitada: false`).
 
 ---
 

@@ -149,13 +149,17 @@ class PartidoCicloVidaYParticipantesTest {
 
     @Test
     void cicloVida_partidoEnHorarioActual_iniciaPartidoYGrabacion() {
-        PartidoCicloVidaService cicloService = new PartidoCicloVidaService(
-                reservaRepository, partidoRepository, camaraCanchaRepository, grabacionRepository
+        LocalDate fecha = LocalDate.of(2026, 6, 15);
+        LocalTime inicio = LocalTime.of(10, 0);
+        LocalTime fin = LocalTime.of(11, 0);
+        java.time.Clock clock = java.time.Clock.fixed(
+                java.time.LocalDateTime.of(fecha, LocalTime.of(10, 30)).atZone(com.reservacanchas.config.ClockConfig.ZONA_HORARIA).toInstant(),
+                com.reservacanchas.config.ClockConfig.ZONA_HORARIA
         );
 
-        LocalDate hoy = LocalDate.now();
-        LocalTime inicio = LocalTime.now().minusMinutes(10);
-        LocalTime fin = LocalTime.now().plusMinutes(50);
+        PartidoCicloVidaService cicloService = new PartidoCicloVidaService(
+                reservaRepository, partidoRepository, camaraCanchaRepository, grabacionRepository, clock
+        );
 
         CanchaFutbol cancha = new CanchaFutbol();
         cancha.setId(5L);
@@ -168,7 +172,7 @@ class PartidoCicloVidaYParticipantesTest {
         reserva.setId(100L);
         reserva.setCancha(cancha);
         reserva.setOrganizador(organizador);
-        reserva.setFecha(hoy);
+        reserva.setFecha(fecha);
         reserva.setHoraInicio(inicio);
         reserva.setHoraFin(fin);
         reserva.confirmar();
