@@ -38,6 +38,27 @@ public class ClipServiceImpl implements ClipService {
     private final IAlmacenamiento almacenamiento;
     private final ClipMapper clipMapper;
     private final SecurityService securityService;
+    private final com.reservacanchas.service.sse.SseNotificationService sseNotificationService;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public ClipServiceImpl(
+            ClipRepository clipRepository,
+            PartidoRepository partidoRepository,
+            EventoPartidoRepository eventoRepository,
+            IGeneradorClip generadorClip,
+            IAlmacenamiento almacenamiento,
+            ClipMapper clipMapper,
+            SecurityService securityService,
+            @org.springframework.beans.factory.annotation.Autowired(required = false) com.reservacanchas.service.sse.SseNotificationService sseNotificationService) {
+        this.clipRepository = clipRepository;
+        this.partidoRepository = partidoRepository;
+        this.eventoRepository = eventoRepository;
+        this.generadorClip = generadorClip;
+        this.almacenamiento = almacenamiento;
+        this.clipMapper = clipMapper;
+        this.securityService = securityService;
+        this.sseNotificationService = sseNotificationService;
+    }
 
     public ClipServiceImpl(
             ClipRepository clipRepository,
@@ -47,13 +68,7 @@ public class ClipServiceImpl implements ClipService {
             IAlmacenamiento almacenamiento,
             ClipMapper clipMapper,
             SecurityService securityService) {
-        this.clipRepository = clipRepository;
-        this.partidoRepository = partidoRepository;
-        this.eventoRepository = eventoRepository;
-        this.generadorClip = generadorClip;
-        this.almacenamiento = almacenamiento;
-        this.clipMapper = clipMapper;
-        this.securityService = securityService;
+        this(clipRepository, partidoRepository, eventoRepository, generadorClip, almacenamiento, clipMapper, securityService, null);
     }
 
     @Override
@@ -132,6 +147,11 @@ public class ClipServiceImpl implements ClipService {
             if (gol != null) {
                 gol.setClip(guardado);
                 eventoRepository.save(gol);
+            }
+
+            if (sseNotificationService != null && guardado != null) {
+                Long partidoId = guardado.getPartido() != null ? guardado.getPartido().getId() : null;
+                sseNotificationService.notificarClip(partidoId, guardado.getId(), guardado.getUrlVideo());
             }
         } catch (Exception e) {
             if (gol != null && gol.getClip() != null) {

@@ -20,8 +20,16 @@ jwt:
 
 dev:
   data:
-    admin-sede-password: ${DEV_ADMIN_SEDE_PASSWORD:}
-    admin-general-password: ${DEV_ADMIN_GENERAL_PASSWORD:}
+    admin-sede-password: ${DEV_ADMIN_SEDE_PASSWORD:Admin123!}
+    admin-general-password: ${DEV_ADMIN_GENERAL_PASSWORD:Admin123!}
+
+clips:
+  ffmpeg:
+    simulado: ${CLIPS_FFMPEG_SIMULADO:false}
+
+yolo:
+  simulado: ${YOLO_SIMULADO:false}
+  umbral-confianza: ${YOLO_UMBRAL_CONFIANZA:0.25}
 
 logging:
   level:

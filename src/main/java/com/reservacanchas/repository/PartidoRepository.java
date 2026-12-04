@@ -15,6 +15,8 @@ public interface PartidoRepository extends JpaRepository<Partido, Long> {
 
     Optional<Partido> findByReservaId(Long reservaId);
 
+    java.util.List<Partido> findByEstado(com.reservacanchas.model.enums.EstadoPartido estado);
+
     Optional<Partido> findByTokenInvitacion(String tokenInvitacion);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)

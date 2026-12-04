@@ -1,0 +1,71 @@
+# ==============================================================================
+# Perfil de Producción - ReservaCanchas
+# ==============================================================================
+spring:
+  datasource:
+    url: ${DATASOURCE_URL}
+    username: ${DATASOURCE_USERNAME}
+    password: ${DATASOURCE_PASSWORD}
+    driver-class-name: org.postgresql.Driver
+    hikari:
+      maximum-pool-size: ${DB_POOL_MAX_SIZE:20}
+      minimum-idle: ${DB_POOL_MIN_IDLE:5}
+      idle-timeout: 300000
+      max-lifetime: 1200000
+      connection-timeout: 20000
+  jpa:
+    show-sql: false
+    hibernate:
+      ddl-auto: validate
+  flyway:
+    clean-disabled: true
+    baseline-on-migrate: false
+
+server:
+  port: ${SERVER_PORT:8443}
+  ssl:
+    enabled: ${SSL_ENABLED:false}
+    key-store: ${SSL_KEYSTORE_PATH:}
+    key-store-password: ${SSL_KEYSTORE_PASSWORD:}
+    key-store-type: PKCS12
+
+cors:
+  allowed-origins: ${CORS_ALLOWED_ORIGINS}
+
+jwt:
+  secret: ${JWT_SECRET}
+  expiration: ${JWT_EXPIRATION:28800000} # 8 horas
+
+pagos:
+  pasarela:
+    simulada:
+      habilitada: ${PAGOS_PASARELA_SIMULADA_HABILITADA:true} # Pasarela simulada + QR Yape habilitados
+
+clips:
+  ffmpeg:
+    simulado: false # Estrictamente real
+    ruta: ${CLIPS_FFMPEG_RUTA:ffmpeg}
+  segundos-antes: ${CLIPS_SEGUNDOS_ANTES:15}
+  segundos-despues: ${CLIPS_SEGUNDOS_DESPUES:8}
+
+yolo:
+  simulado: false # Estrictamente real
+  modelo: ${YOLO_MODELO:yolov8-sports.pt}
+  umbral-confianza: ${YOLO_UMBRAL_CONFIANZA:0.85}
+
+almacenamiento:
+  tipo: ${ALMACENAMIENTO_TIPO:local}
+  local:
+    directorio: ${ALMACENAMIENTO_LOCAL_DIR:/var/reservacanchas/clips}
+  retencion-dias: ${GRABACIONES_RETENCION_DIAS:30}
+  aviso-grabacion: true
+
+detector:
+  url: ${DETECTOR_URL:http://127.0.0.1:8000}
+  api-key: ${DETECTOR_API_KEY}
+
+logging:
+  level:
+    com.reservacanchas: INFO
+    org.hibernate.SQL: WARN
+    org.springframework.security: WARN

@@ -30,13 +30,23 @@ public class SensorController {
     private final SensorService sensorService;
     private final DetectorPorYolo detectorPorYolo;
     private final EventoMapper eventoMapper;
+    private final com.reservacanchas.service.DetectorClientService detectorClientService;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public SensorController(SensorService sensorService,
+                            DetectorPorYolo detectorPorYolo,
+                            EventoMapper eventoMapper,
+                            com.reservacanchas.service.DetectorClientService detectorClientService) {
+        this.sensorService = sensorService;
+        this.detectorPorYolo = detectorPorYolo;
+        this.eventoMapper = eventoMapper;
+        this.detectorClientService = detectorClientService;
+    }
 
     public SensorController(SensorService sensorService,
                             DetectorPorYolo detectorPorYolo,
                             EventoMapper eventoMapper) {
-        this.sensorService = sensorService;
-        this.detectorPorYolo = detectorPorYolo;
-        this.eventoMapper = eventoMapper;
+        this(sensorService, detectorPorYolo, eventoMapper, null);
     }
 
     @PostMapping("/eventos")
@@ -100,6 +110,196 @@ public class SensorController {
         DeteccionYoloRequest reqEfectivo = resolverRequestConHeader(request, apiKeyHeader);
         Gol gol = detectorPorYolo.procesarDeteccionPorPartido(partidoId, reqEfectivo, authentication);
         return ResponseEntity.status(HttpStatus.CREATED).body(eventoMapper.toResponse(gol));
+    }
+
+    @org.springframework.web.bind.annotation.GetMapping("/camaras/detectadas")
+    @Operation(summary = "Listar cámaras físicas detectadas por el servicio detector en Windows")
+    public ResponseEntity<java.util.Map<String, Object>> listarCamarasDetectadas(org.springframework.security.core.Authentication authentication) {
+        if (!esAdminOAdminSede(authentication)) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+        }
+        if (detectorClientService == null) {
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(java.util.Map.of("error", "Servicio detector no configurado"));
+        }
+        return ResponseEntity.ok(detectorClientService.listarCamarasDetectadas());
+    }
+
+    @org.springframework.web.bind.annotation.PostMapping("/camaras/{camaraId}/conectar-dispositivo")
+    @Operation(summary = "Vincular y activar un dispositivo de captura físico (índice o URL) en el detector")
+    public ResponseEntity<java.util.Map<String, Object>> conectarDispositivo(
+            @PathVariable Long camaraId,
+            @RequestBody(required = false) java.util.Map<String, Object> body,
+            org.springframework.security.core.Authentication authentication) {
+        if (!esAdminOAdminSede(authentication)) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+        }
+        if (detectorClientService == null) {
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(java.util.Map.of("error", "Servicio detector no configurado"));
+        }
+        Object source = body != null && body.containsKey("source") ? body.get("source") : 0;
+        return ResponseEntity.ok(detectorClientService.conectarCamara(source));
+    }
+
+    @org.springframework.web.bind.annotation.PostMapping("/camaras/{camaraId}/ticket-stream")
+    @Operation(summary = "Generar un ticket efímero de propósito único para streaming sin exponer JWT")
+    public ResponseEntity<java.util.Map<String, Object>> generarTicketStream(
+            @PathVariable Long camaraId,
+            @org.springframework.web.bind.annotation.RequestParam(defaultValue = "live_stream") String purpose,
+            @org.springframework.web.bind.annotation.RequestParam(defaultValue = "60") int ttlSeconds,
+            org.springframework.security.core.Authentication authentication) {
+        if (!esAdminOAdminSede(authentication)) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+        }
+        if (detectorClientService == null) {
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(java.util.Map.of("error", "Servicio detector no configurado"));
+        }
+        return ResponseEntity.ok(detectorClientService.crearTicketStream(purpose, ttlSeconds));
+    }
+
+    @org.springframework.web.bind.annotation.GetMapping("/camaras/estado-dispositivo")
+    @Operation(summary = "Consultar estado del flujo de video en vivo (FPS, conexión, caídas)")
+    public ResponseEntity<java.util.Map<String, Object>> estadoDispositivo(org.springframework.security.core.Authentication authentication) {
+        if (!esAdminOAdminSede(authentication)) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+        }
+        if (detectorClientService == null) {
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(java.util.Map.of("error", "Servicio detector no configurado"));
+        }
+        return ResponseEntity.ok(detectorClientService.obtenerEstadoCamara());
+    }
+
+    @org.springframework.web.bind.annotation.PostMapping("/grabaciones/partidos/{partidoId}/iniciar")
+    @Operation(summary = "Control manual: Iniciar grabación segmentada para un partido")
+    public ResponseEntity<java.util.Map<String, Object>> iniciarGrabacionManual(
+            @PathVariable Long partidoId,
+            org.springframework.security.core.Authentication authentication) {
+        if (!esAdminOAdminSede(authentication)) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+        }
+        if (detectorClientService == null) {
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(java.util.Map.of("error", "Servicio detector no configurado"));
+        }
+        return ResponseEntity.ok(detectorClientService.iniciarGrabacion(partidoId));
+    }
+
+    @org.springframework.web.bind.annotation.PostMapping("/grabaciones/partidos/{partidoId}/detener")
+    @Operation(summary = "Control manual: Detener grabación segmentada para un partido")
+    public ResponseEntity<java.util.Map<String, Object>> detenerGrabacionManual(
+            @PathVariable Long partidoId,
+            org.springframework.security.core.Authentication authentication) {
+        if (!esAdminOAdminSede(authentication)) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+        }
+        if (detectorClientService == null) {
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(java.util.Map.of("error", "Servicio detector no configurado"));
+        }
+        return ResponseEntity.ok(detectorClientService.detenerGrabacion(partidoId));
+    }
+
+    @org.springframework.web.bind.annotation.GetMapping("/grabaciones/partidos/{partidoId}/estado")
+    @Operation(summary = "Consultar estado de escritura y segmentos de grabación para un partido")
+    public ResponseEntity<java.util.Map<String, Object>> estadoGrabacion(
+            @PathVariable Long partidoId,
+            org.springframework.security.core.Authentication authentication) {
+        if (!esAdminOAdminSede(authentication)) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+        }
+        if (detectorClientService == null) {
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(java.util.Map.of("error", "Servicio detector no configurado"));
+        }
+        return ResponseEntity.ok(detectorClientService.obtenerEstadoGrabacion(partidoId));
+    }
+
+    @org.springframework.web.bind.annotation.GetMapping("/grabaciones/partidos/{partidoId}/manifiesto")
+    @Operation(summary = "Consultar manifiesto JSON de segmentos grabados y tramos sin video")
+    public ResponseEntity<java.util.Map<String, Object>> manifiestoGrabacion(
+            @PathVariable Long partidoId,
+            org.springframework.security.core.Authentication authentication) {
+        if (!esAdminOAdminSede(authentication)) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+        }
+        if (detectorClientService == null) {
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(java.util.Map.of("error", "Servicio detector no configurado"));
+        }
+        return ResponseEntity.ok(detectorClientService.obtenerManifiestoGrabacion(partidoId));
+    }
+
+    @org.springframework.web.bind.annotation.PostMapping("/calibracion/{canchaId}")
+    @Operation(summary = "Calibrar perspectiva de la pantalla del celular y arcos para una cancha")
+    public ResponseEntity<java.util.Map<String, Object>> calibrarPantalla(
+            @PathVariable Long canchaId,
+            @RequestBody java.util.Map<String, Object> calibData,
+            org.springframework.security.core.Authentication authentication) {
+        if (!esAdminOAdminSede(authentication)) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+        }
+        if (detectorClientService == null) {
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(java.util.Map.of("error", "Servicio detector no configurado"));
+        }
+        return ResponseEntity.ok(detectorClientService.guardarCalibracion(canchaId, calibData));
+    }
+
+    @org.springframework.web.bind.annotation.GetMapping("/calibracion/{canchaId}")
+    @Operation(summary = "Obtener configuración de calibración de perspectiva y arcos de la cancha")
+    public ResponseEntity<java.util.Map<String, Object>> obtenerCalibracion(
+            @PathVariable Long canchaId,
+            org.springframework.security.core.Authentication authentication) {
+        if (!esAdminOAdminSede(authentication)) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+        }
+        if (detectorClientService == null) {
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(java.util.Map.of("error", "Servicio detector no configurado"));
+        }
+        return ResponseEntity.ok(detectorClientService.obtenerCalibracion(canchaId));
+    }
+
+    @org.springframework.web.bind.annotation.PostMapping("/tracker/{partidoId}/iniciar")
+    @Operation(summary = "Iniciar bucle de detección YOLO y seguimiento de balón para un partido")
+    public ResponseEntity<java.util.Map<String, Object>> iniciarTracker(
+            @PathVariable Long partidoId,
+            @org.springframework.web.bind.annotation.RequestParam(defaultValue = "1") Long camaraId,
+            org.springframework.security.core.Authentication authentication) {
+        if (!esAdminOAdminSede(authentication)) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+        }
+        if (detectorClientService == null) {
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(java.util.Map.of("error", "Servicio detector no configurado"));
+        }
+        return ResponseEntity.ok(detectorClientService.iniciarTracker(partidoId, camaraId));
+    }
+
+    @org.springframework.web.bind.annotation.PostMapping("/tracker/detener")
+    @Operation(summary = "Detener bucle de detección YOLO")
+    public ResponseEntity<java.util.Map<String, Object>> detenerTracker(
+            org.springframework.security.core.Authentication authentication) {
+        if (!esAdminOAdminSede(authentication)) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+        }
+        if (detectorClientService == null) {
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(java.util.Map.of("error", "Servicio detector no configurado"));
+        }
+        return ResponseEntity.ok(detectorClientService.detenerTracker());
+    }
+
+    @org.springframework.web.bind.annotation.GetMapping("/tracker/estado")
+    @Operation(summary = "Consultar métricas de inferencia YOLO, balón y goles detectados")
+    public ResponseEntity<java.util.Map<String, Object>> estadoTracker(
+            org.springframework.security.core.Authentication authentication) {
+        if (!esAdminOAdminSede(authentication)) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+        }
+        if (detectorClientService == null) {
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(java.util.Map.of("error", "Servicio detector no configurado"));
+        }
+        return ResponseEntity.ok(detectorClientService.obtenerEstadoTracker());
+    }
+
+    private boolean esAdminOAdminSede(org.springframework.security.core.Authentication authentication) {
+        if (authentication == null || !authentication.isAuthenticated()) {
+            return false;
+        }
+        return authentication.getAuthorities().stream().anyMatch(a ->
+                "ROLE_ADMIN".equals(a.getAuthority()) || "ROLE_ADMIN_SEDE".equals(a.getAuthority()));
     }
 
     private DeteccionYoloRequest resolverRequestConHeader(DeteccionYoloRequest request, String apiKeyHeader) {

@@ -34,25 +34,39 @@ public class PartidoCicloVidaService {
     private final CamaraCanchaRepository camaraCanchaRepository;
     private final GrabacionRepository grabacionRepository;
     private final Clock clock;
+    private final com.reservacanchas.service.DetectorClientService detectorClientService;
+    private final com.fasterxml.jackson.databind.ObjectMapper objectMapper;
 
     @org.springframework.beans.factory.annotation.Autowired
     public PartidoCicloVidaService(ReservaRepository reservaRepository,
                                   PartidoRepository partidoRepository,
                                   CamaraCanchaRepository camaraCanchaRepository,
                                   GrabacionRepository grabacionRepository,
-                                  Clock clock) {
+                                  Clock clock,
+                                  @org.springframework.beans.factory.annotation.Autowired(required = false) com.reservacanchas.service.DetectorClientService detectorClientService,
+                                  @org.springframework.beans.factory.annotation.Autowired(required = false) com.fasterxml.jackson.databind.ObjectMapper objectMapper) {
         this.reservaRepository = reservaRepository;
         this.partidoRepository = partidoRepository;
         this.camaraCanchaRepository = camaraCanchaRepository;
         this.grabacionRepository = grabacionRepository;
         this.clock = clock != null ? clock : Clock.system(ClockConfig.ZONA_HORARIA);
+        this.detectorClientService = detectorClientService;
+        this.objectMapper = objectMapper != null ? objectMapper : new com.fasterxml.jackson.databind.ObjectMapper();
+    }
+
+    public PartidoCicloVidaService(ReservaRepository reservaRepository,
+                                  PartidoRepository partidoRepository,
+                                  CamaraCanchaRepository camaraCanchaRepository,
+                                  GrabacionRepository grabacionRepository,
+                                  Clock clock) {
+        this(reservaRepository, partidoRepository, camaraCanchaRepository, grabacionRepository, clock, null, null);
     }
 
     public PartidoCicloVidaService(ReservaRepository reservaRepository,
                                   PartidoRepository partidoRepository,
                                   CamaraCanchaRepository camaraCanchaRepository,
                                   GrabacionRepository grabacionRepository) {
-        this(reservaRepository, partidoRepository, camaraCanchaRepository, grabacionRepository, Clock.system(ClockConfig.ZONA_HORARIA));
+        this(reservaRepository, partidoRepository, camaraCanchaRepository, grabacionRepository, Clock.system(ClockConfig.ZONA_HORARIA), null, null);
     }
 
     @Scheduled(fixedRateString = "${partidos.ciclo-vida.intervalo-ms:30000}")
@@ -134,6 +148,27 @@ public class PartidoCicloVidaService {
                             .findByPartidoIdAndEstado(partido.getId(), EstadoGrabacion.GRABANDO).isEmpty();
                     if (!yaGrabando) {
                         Grabacion grabacion = camara.iniciarGrabacion(partido);
+
+                        // Disparar grabador segmentado en el detector si está configurado
+                        if (detectorClientService != null) {
+                            try {
+                                java.util.Map<String, Object> recResp = detectorClientService.iniciarGrabacion(partido.getId());
+                                java.util.Map<String, Object> status = detectorClientService.obtenerEstadoGrabacion(partido.getId());
+                                boolean isWriting = Boolean.TRUE.equals(status.get("is_writing_video"));
+                                grabacion.setEscribiendoVideo(isWriting);
+                                if (status.get("output_dir") != null) {
+                                    grabacion.setRutaDirectorio(status.get("output_dir").toString());
+                                }
+                                log.info("Grabador segmentado iniciado en detector para partido {}. Escribiendo video: {}", partido.getId(), isWriting);
+
+                                // Iniciar también tracker YOLO
+                                detectorClientService.iniciarTracker(partido.getId(), camara.getId());
+                                log.info("Tracker YOLO iniciado automáticamente para partido {}", partido.getId());
+                            } catch (Exception e) {
+                                log.warn("No se pudo iniciar la grabación/tracker en el servicio detector para partido {}: {}", partido.getId(), e.getMessage());
+                            }
+                        }
+
                         grabacionRepository.save(grabacion);
                         log.info("Grabación iniciada automáticamente para el partido {}", partido.getId());
                     }
@@ -154,18 +189,93 @@ public class PartidoCicloVidaService {
                 partidoRepository.save(partido);
             }
 
-            // Finalizar grabaciones activas
+            // Finalizar grabaciones activas y detener worker de segmentos
             List<Grabacion> grabacionesActivas = grabacionRepository
                     .findByPartidoIdAndEstado(partido.getId(), EstadoGrabacion.GRABANDO);
             for (Grabacion g : grabacionesActivas) {
                 g.finalizar();
+                g.setEscribiendoVideo(false);
+
+                if (detectorClientService != null) {
+                    try {
+                        java.util.Map<String, Object> stopResp = detectorClientService.detenerGrabacion(partido.getId());
+                        Object summaryObj = stopResp.get("summary");
+                        if (summaryObj instanceof java.util.Map<?, ?> summary) {
+                            Object segs = summary.get("total_segments");
+                            if (segs instanceof Number num) {
+                                g.setCantidadSegmentos(num.intValue());
+                            }
+                            Object tramos = summary.get("tramos_sin_video");
+                            if (tramos != null) {
+                                g.setTramosSinVideo(objectMapper.writeValueAsString(tramos));
+                            }
+                        }
+                    } catch (Exception e) {
+                        log.warn("Fallo al detener grabador en detector para partido {}: {}", partido.getId(), e.getMessage());
+                    }
+
+                    try {
+                        detectorClientService.detenerTracker();
+                        log.info("Tracker YOLO detenido al finalizar partido {}", partido.getId());
+                    } catch (Exception e) {
+                        log.warn("Fallo al detener tracker en detector para partido {}: {}", partido.getId(), e.getMessage());
+                    }
+                }
+
                 grabacionRepository.save(g);
-                log.info("Grabación {} finalizada automáticamente", g.getId());
+                log.info("Grabación {} finalizada automáticamente con {} segmentos", g.getId(), g.getCantidadSegmentos());
             }
         }
 
         reserva.completar();
         reservaRepository.save(reserva);
         log.info("Reserva {} marcada como COMPLETADA automáticamente", reserva.getId());
+    }
+
+    /**
+     * Corrección 7: Recuperación resiliente tras reinicio del servidor.
+     * Inspecciona partidos y grabaciones activas para sincronizar el estado.
+     */
+    @org.springframework.context.event.EventListener(org.springframework.boot.context.event.ApplicationReadyEvent.class)
+    @Transactional
+    public void recuperarEstadoTrasReinicio() {
+        LocalDateTime ahora = LocalDateTime.now(clock);
+        log.info("Iniciando verificación de recuperación tras reinicio a las {}", ahora);
+
+        List<Grabacion> grabacionesEnCurso = grabacionRepository.findByEstado(EstadoGrabacion.GRABANDO);
+        for (Grabacion grabacion : grabacionesEnCurso) {
+            Partido partido = grabacion.getPartido();
+            if (partido == null) {
+                grabacion.finalizar();
+                grabacionRepository.save(grabacion);
+                continue;
+            }
+
+            Reserva reserva = partido.getReserva();
+            if (reserva == null) {
+                continue;
+            }
+
+            LocalDateTime fin = LocalDateTime.of(reserva.getFecha(), reserva.getHoraFin());
+            if (!ahora.isBefore(fin)) {
+                log.warn("Recuperación: El partido {} con grabación {} culminó durante el apagado del servidor. Finalizando limpiamente.",
+                        partido.getId(), grabacion.getId());
+                finalizarPartidoYReserva(reserva);
+            } else {
+                log.info("Recuperación: El partido {} sigue en horario activo. Verificando señal con el detector...", partido.getId());
+                if (detectorClientService != null) {
+                    try {
+                        java.util.Map<String, Object> st = detectorClientService.obtenerEstadoGrabacion(partido.getId());
+                        boolean recActiva = Boolean.TRUE.equals(st.get("is_recording"));
+                        if (!recActiva) {
+                            log.info("Reanudando grabación segmentada para partido {} en el detector...", partido.getId());
+                            detectorClientService.iniciarGrabacion(partido.getId());
+                        }
+                    } catch (Exception e) {
+                        log.warn("No se pudo verificar estado de grabación con detector para partido {}: {}", partido.getId(), e.getMessage());
+                    }
+                }
+            }
+        }
     }
 }

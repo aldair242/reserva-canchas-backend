@@ -48,6 +48,7 @@ public class PartidoServiceImpl implements PartidoService {
     private final GrabacionRepository grabacionRepository;
     private final PartidoMapper partidoMapper;
     private final SecurityService securityService;
+    private final com.reservacanchas.service.DetectorClientService detectorClientService;
 
     public PartidoServiceImpl(PartidoRepository partidoRepository,
                               ReservaRepository reservaRepository,
@@ -58,7 +59,20 @@ public class PartidoServiceImpl implements PartidoService {
                               PartidoMapper partidoMapper,
                               SecurityService securityService) {
         this(partidoRepository, reservaRepository, null, jugadorRepository, invitadoRepository,
-                camaraCanchaRepository, grabacionRepository, partidoMapper, securityService);
+                camaraCanchaRepository, grabacionRepository, partidoMapper, securityService, null);
+    }
+
+    public PartidoServiceImpl(PartidoRepository partidoRepository,
+                              ReservaRepository reservaRepository,
+                              SedeRepository sedeRepository,
+                              JugadorRepository jugadorRepository,
+                              InvitadoRepository invitadoRepository,
+                              CamaraCanchaRepository camaraCanchaRepository,
+                              GrabacionRepository grabacionRepository,
+                              PartidoMapper partidoMapper,
+                              SecurityService securityService) {
+        this(partidoRepository, reservaRepository, sedeRepository, jugadorRepository, invitadoRepository,
+                camaraCanchaRepository, grabacionRepository, partidoMapper, securityService, null);
     }
 
     @org.springframework.beans.factory.annotation.Autowired
@@ -70,7 +84,8 @@ public class PartidoServiceImpl implements PartidoService {
                               CamaraCanchaRepository camaraCanchaRepository,
                               GrabacionRepository grabacionRepository,
                               PartidoMapper partidoMapper,
-                              SecurityService securityService) {
+                              SecurityService securityService,
+                              @org.springframework.beans.factory.annotation.Autowired(required = false) com.reservacanchas.service.DetectorClientService detectorClientService) {
         this.partidoRepository = partidoRepository;
         this.reservaRepository = reservaRepository;
         this.sedeRepository = sedeRepository;
@@ -80,6 +95,7 @@ public class PartidoServiceImpl implements PartidoService {
         this.grabacionRepository = grabacionRepository;
         this.partidoMapper = partidoMapper;
         this.securityService = securityService;
+        this.detectorClientService = detectorClientService;
     }
 
     @Override
@@ -210,18 +226,28 @@ public class PartidoServiceImpl implements PartidoService {
         if (!securityService.esAdministrador(authentication) && !securityService.esAdministradorSede(authentication)) {
             throw new org.springframework.security.access.AccessDeniedException("Acceso restringido a administradores");
         }
+        Long sedeIdFiltro = sedeId;
         if (securityService.esAdministradorSede(authentication) && !securityService.esAdministrador(authentication)) {
-            if (sedeId == null) {
-                throw new OperacionNoPermitidaException("El Administrador de Sede debe especificar el sedeId correspondiente a su administración");
-            }
-            if (sedeRepository != null) {
-                Sede sede = sedeRepository.findById(sedeId)
-                        .orElseThrow(() -> new ResourceNotFoundException("Sede", sedeId));
+            if (sedeIdFiltro == null) {
+                if (sedeRepository != null) {
+                    Usuario admin = securityService.getUsuarioActual(authentication);
+                    List<Sede> misSedes = sedeRepository.findByAdministradorSedeId(admin.getId());
+                    if (misSedes.isEmpty()) {
+                        return org.springframework.data.domain.Page.empty(pageable != null ? pageable : org.springframework.data.domain.Pageable.unpaged());
+                    }
+                    sedeIdFiltro = misSedes.get(0).getId();
+                } else {
+                    throw new OperacionNoPermitidaException("El Administrador de Sede debe especificar el sedeId correspondiente a su administración");
+                }
+            } else if (sedeRepository != null) {
+                final Long idSedeBuscada = sedeIdFiltro;
+                Sede sede = sedeRepository.findById(idSedeBuscada)
+                        .orElseThrow(() -> new ResourceNotFoundException("Sede", idSedeBuscada));
                 securityService.verificarGestionSede(sede, authentication);
             }
         }
         org.springframework.data.domain.Page<Partido> partidos = partidoRepository.findPartidosGlobal(
-                sedeId, fecha, estado, pageable != null ? pageable : org.springframework.data.domain.Pageable.unpaged());
+                sedeIdFiltro, fecha, estado, pageable != null ? pageable : org.springframework.data.domain.Pageable.unpaged());
         return partidos.map(p -> sanitizarToken(partidoMapper.toResponse(p), p, authentication));
     }
 
@@ -308,6 +334,19 @@ public class PartidoServiceImpl implements PartidoService {
                     .orElse(null);
             if (camara != null) {
                 Grabacion grabacion = camara.iniciarGrabacion(guardado);
+                if (detectorClientService != null) {
+                    try {
+                        detectorClientService.iniciarGrabacion(guardado.getId());
+                        java.util.Map<String, Object> status = detectorClientService.obtenerEstadoGrabacion(guardado.getId());
+                        grabacion.setEscribiendoVideo(Boolean.TRUE.equals(status.get("is_writing_video")));
+                        if (status.get("output_dir") != null) {
+                            grabacion.setRutaDirectorio(status.get("output_dir").toString());
+                        }
+                        detectorClientService.iniciarTracker(guardado.getId(), camara.getId());
+                    } catch (Exception ignored) {
+                        // Si el detector no está disponible, se mantiene la grabación registrada en BD
+                    }
+                }
                 grabacionRepository.save(grabacion);
             }
         }
@@ -331,6 +370,14 @@ public class PartidoServiceImpl implements PartidoService {
                 .findByPartidoIdAndEstado(guardado.getId(), EstadoGrabacion.GRABANDO);
         for (Grabacion grabacion : grabacionesActivas) {
             grabacion.finalizar();
+            grabacion.setEscribiendoVideo(false);
+            if (detectorClientService != null) {
+                try {
+                    detectorClientService.detenerGrabacion(guardado.getId());
+                    detectorClientService.detenerTracker();
+                } catch (Exception ignored) {
+                }
+            }
             grabacionRepository.save(grabacion);
         }
 

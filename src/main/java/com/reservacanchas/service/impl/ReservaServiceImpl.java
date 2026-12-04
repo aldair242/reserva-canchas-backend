@@ -49,6 +49,7 @@ public class ReservaServiceImpl implements ReservaService {
     private final SecurityService securityService;
     private final PagoService pagoService;
     private final java.time.Clock clock;
+    private final com.reservacanchas.service.sse.SseNotificationService sseNotificationService;
 
     @org.springframework.beans.factory.annotation.Autowired
     public ReservaServiceImpl(ReservaRepository reservaRepository,
@@ -57,7 +58,8 @@ public class ReservaServiceImpl implements ReservaService {
                               ReservaMapper reservaMapper,
                               SecurityService securityService,
                               PagoService pagoService,
-                              java.time.Clock clock) {
+                              java.time.Clock clock,
+                              @org.springframework.beans.factory.annotation.Autowired(required = false) com.reservacanchas.service.sse.SseNotificationService sseNotificationService) {
         this.reservaRepository = reservaRepository;
         this.canchaRepository = canchaRepository;
         this.partidoRepository = partidoRepository;
@@ -65,6 +67,17 @@ public class ReservaServiceImpl implements ReservaService {
         this.securityService = securityService;
         this.pagoService = pagoService;
         this.clock = clock != null ? clock : java.time.Clock.system(ClockConfig.ZONA_HORARIA);
+        this.sseNotificationService = sseNotificationService;
+    }
+
+    public ReservaServiceImpl(ReservaRepository reservaRepository,
+                              CanchaRepository canchaRepository,
+                              PartidoRepository partidoRepository,
+                              ReservaMapper reservaMapper,
+                              SecurityService securityService,
+                              PagoService pagoService,
+                              java.time.Clock clock) {
+        this(reservaRepository, canchaRepository, partidoRepository, reservaMapper, securityService, pagoService, clock, null);
     }
 
     public ReservaServiceImpl(ReservaRepository reservaRepository,
@@ -104,6 +117,9 @@ public class ReservaServiceImpl implements ReservaService {
         reserva.generarCodigo();
 
         Reserva guardada = reservaRepository.saveAndFlush(reserva);
+        if (sseNotificationService != null) {
+            sseNotificationService.notificarReserva(guardada.getId(), guardada.getEstado().name(), java.util.Map.of("precioTotal", guardada.getPrecioTotal()));
+        }
         return reservaMapper.toResponse(guardada);
     }
 
@@ -143,6 +159,9 @@ public class ReservaServiceImpl implements ReservaService {
             }
         }
         Reserva guardada = reservaRepository.save(reserva);
+        if (sseNotificationService != null) {
+            sseNotificationService.notificarReserva(guardada.getId(), guardada.getEstado().name(), java.util.Map.of("motivo", request.motivo()));
+        }
         return reservaMapper.toResponse(guardada);
     }
 
@@ -202,6 +221,9 @@ public class ReservaServiceImpl implements ReservaService {
         }
 
         Reserva guardada = reservaRepository.saveAndFlush(reserva);
+        if (sseNotificationService != null) {
+            sseNotificationService.notificarReserva(guardada.getId(), guardada.getEstado().name(), java.util.Map.of("precioTotal", guardada.getPrecioTotal()));
+        }
         return reservaMapper.toResponse(guardada);
     }
 
@@ -233,6 +255,10 @@ public class ReservaServiceImpl implements ReservaService {
         }
 
         Reserva guardada = reservaRepository.save(reserva);
+        if (sseNotificationService != null) {
+            sseNotificationService.notificarPago(pago.getId(), pago.getEstado().name(), java.util.Map.of("reservaId", id, "monto", pago.getMonto()));
+            sseNotificationService.notificarReserva(guardada.getId(), guardada.getEstado().name(), java.util.Map.of("precioTotal", guardada.getPrecioTotal()));
+        }
         return reservaMapper.toResponse(guardada);
     }
 

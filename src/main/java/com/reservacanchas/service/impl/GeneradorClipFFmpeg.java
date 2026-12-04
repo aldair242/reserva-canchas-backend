@@ -17,6 +17,10 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.List;
 import java.util.concurrent.TimeUnit;
 
 @Service
@@ -154,6 +158,8 @@ public class GeneradorClipFFmpeg implements IGeneradorClip {
 
     private void generarReal(Grabacion g, LocalDateTime instante, int segAntes, int segDespues, Clip clip) {
         Path tempVideoPath = null;
+        Path tempThumbPath = null;
+        Path concatListPath = null;
         try {
             long offset = 0;
             if (g != null && g.getInicio() != null && instante != null) {
@@ -164,21 +170,89 @@ public class GeneradorClipFFmpeg implements IGeneradorClip {
             }
             int duracion = segAntes + segDespues;
             tempVideoPath = Files.createTempFile("clip_ffmpeg_", ".mp4");
+            tempThumbPath = Files.createTempFile("thumb_ffmpeg_", ".jpg");
 
-            ProcessBuilder pb = new ProcessBuilder(
-                    rutaFFmpeg, "-y",
-                    "-ss", String.valueOf(offset),
-                    "-i", (g != null && g.getUrlBase() != null) ? g.getUrlBase() : "input.mp4",
+            List<String> cmd = new ArrayList<>();
+            cmd.add(rutaFFmpeg);
+            cmd.add("-y");
+
+            boolean usaConcat = false;
+            if (g != null && g.getRutaDirectorio() != null) {
+                File dir = new File(g.getRutaDirectorio());
+                if (dir.exists() && dir.isDirectory()) {
+                    File[] rawSegments = dir.listFiles((d, name) -> name.endsWith(".mp4") && !name.startsWith("clip_"));
+                    if (rawSegments != null && rawSegments.length > 0) {
+                        List<File> validSegments = new ArrayList<>();
+                        for (File f : rawSegments) {
+                            if (f.length() > 10_000) {
+                                validSegments.add(f);
+                            }
+                        }
+                        if (!validSegments.isEmpty()) {
+                            validSegments.sort(Comparator.comparing(File::getName));
+                            long duracionEstimada = validSegments.size() * 10L;
+                            List<File> selected = validSegments;
+                            if (offset >= duracionEstimada) {
+                                // Si el offset excede la duración grabada (p.ej. desfase horario), cortar sobre los últimos segmentos reales
+                                int count = Math.min(validSegments.size(), 4);
+                                selected = validSegments.subList(validSegments.size() - count, validSegments.size());
+                                offset = 0;
+                            }
+                            concatListPath = Files.createTempFile("ffmpeg_concat_", ".txt");
+                            StringBuilder sb = new StringBuilder();
+                            for (File seg : selected) {
+                                sb.append("file '").append(seg.getAbsolutePath().replace("\\", "/")).append("'\n");
+                            }
+                            Files.writeString(concatListPath, sb.toString());
+                            cmd.addAll(List.of("-f", "concat", "-safe", "0", "-ss", String.valueOf(offset), "-i", concatListPath.toFile().getAbsolutePath()));
+                            usaConcat = true;
+                        }
+                    }
+                }
+            }
+
+            if (!usaConcat) {
+                String inputPath = (g != null && g.getUrlBase() != null) ? g.getUrlBase() : "input.mp4";
+                cmd.addAll(List.of("-ss", String.valueOf(offset), "-i", inputPath));
+            }
+
+            // Codificación MP4 H.264 estandarizada y sin audio
+            cmd.addAll(List.of(
                     "-t", String.valueOf(duracion),
-                    "-c", "copy",
+                    "-c:v", "libx264",
+                    "-preset", "ultrafast",
+                    "-an",
+                    "-pix_fmt", "yuv420p",
                     tempVideoPath.toFile().getAbsolutePath()
-            );
+            ));
+
+            ProcessBuilder pb = new ProcessBuilder(cmd);
             Process process = pb.start();
             boolean terminado = process.waitFor(30, TimeUnit.SECONDS);
 
-            if (terminado && process.exitValue() == 0) {
+            if (terminado && process.exitValue() == 0 && Files.exists(tempVideoPath) && Files.size(tempVideoPath) > 0) {
+                // Generar miniatura real extrayendo fotograma
+                try {
+                    ProcessBuilder thumbPb = new ProcessBuilder(
+                            rutaFFmpeg, "-y",
+                            "-ss", "00:00:01",
+                            "-i", tempVideoPath.toFile().getAbsolutePath(),
+                            "-vframes", "1",
+                            "-f", "image2",
+                            tempThumbPath.toFile().getAbsolutePath()
+                    );
+                    Process thumbProc = thumbPb.start();
+                    thumbProc.waitFor(10, TimeUnit.SECONDS);
+                } catch (Exception e) {
+                    log.warn("No se pudo extraer miniatura con FFmpeg: {}", e.getMessage());
+                }
+
                 String urlVideo = almacenamiento.subir(tempVideoPath.toFile());
-                clip.marcarListo(urlVideo, urlVideo + ".jpg");
+                String urlThumb = (Files.exists(tempThumbPath) && Files.size(tempThumbPath) > 0)
+                        ? almacenamiento.subir(tempThumbPath.toFile())
+                        : urlVideo + ".jpg";
+
+                clip.marcarListo(urlVideo, urlThumb);
             } else {
                 clip.marcarError();
             }
@@ -189,6 +263,8 @@ public class GeneradorClipFFmpeg implements IGeneradorClip {
             clip.marcarError();
         } finally {
             eliminarArchivo(tempVideoPath);
+            eliminarArchivo(tempThumbPath);
+            eliminarArchivo(concatListPath);
         }
     }
 
